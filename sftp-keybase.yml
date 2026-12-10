@@ -1,0 +1,48 @@
+---
+- name: Play 1 - Generate SSH Keys on All SFTP Client Nodes
+  hosts: sftp_clients
+  become: yes
+  tasks:
+    - name: Ensure /root/.ssh directory exists with secure permissions
+      ansible.builtin.file:
+        path: /root/.ssh
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+
+    - name: Generate Ed25519 SSH key pair on each client node
+      ansible.builtin.user:
+        name: root
+        generate_ssh_key: yes
+        ssh_key_type: ed25519
+        ssh_key_file: .ssh/id_ed25519
+        ssh_key_comment: "{{ inventory_hostname }}-sftp-key"
+      register: client_key_info
+
+    - name: Save public key as a host fact for Play 2
+      ansible.builtin.set_fact:
+        node_pub_key: "{{ client_key_info.ssh_public_key }}"
+
+- name: Play 2 - Deploy Client Public Keys to Central SFTP Server
+  hosts: sftp_server
+  become: yes
+  vars:
+    sftp_target_user: sftpuser
+    sftp_target_group: sftpusers
+  tasks:
+    - name: Ensure SFTP user .ssh directory exists
+      ansible.builtin.file:
+        path: "/home/{{ sftp_target_user }}/.ssh"
+        state: directory
+        owner: "{{ sftp_target_user }}"
+        group: "{{ sftp_target_group }}"
+        mode: '0700'
+
+    - name: Add each client node's public key to SFTP authorized_keys
+      ansible.posix.authorized_key:
+        user: "{{ sftp_target_user }}"
+        state: present
+        key: "{{ hostvars[item]['node_pub_key'] }}"
+      loop: "{{ groups['sftp_clients'] }}"
+
